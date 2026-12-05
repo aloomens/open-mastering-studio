@@ -439,7 +439,7 @@ static void assistantTests()
 }
 
 // ---- Click scan: jump each parameter while a smooth low-frequency signal plays through the whole chain.
-// A click shows up as a burst above 6 kHz that is far larger than that band before or after the change.
+// A click shows up as a burst above 4 kHz that is far larger than that band before or after the change.
 struct ClickResult { juce::String what; float burstDb, steadyDb; };
 
 static std::vector<ClickResult> clickScan (bool printAll)
@@ -608,7 +608,7 @@ static void recallTests()
         a.saveUserPreset (name);
         MasteringAudioProcessor b;
         b.loadUserPreset (b.getUserPresetFolder().getChildFile (name + ".mspreset"));
-        for (auto [id, v] : std::initializer_list<std::pair<const char*, float>> { { ID::ditherBits, 2 } }) // presets leave delivery settings alone
+        for (auto [id, v] : std::initializer_list<std::pair<const char*, float>> { { ID::ditherBits, 2 }, { ID::ditherShape, 1 } }) // presets leave delivery settings alone
             if (auto* q = b.apvts.getParameter (id)) q->setValueNotifyingHost (q->convertTo0to1 (v));
         const auto out = renderWith (b, mix);
         b.getUserPresetFolder().getChildFile (name + ".mspreset").deleteFile();
@@ -635,17 +635,35 @@ static void recallTests()
         check (diffDb (ref, out) < -90.0f && b.apvts.getRawParameterValue (ID::monitor)->load() < 0.5f,
                "session saved in Compare + Mono reopens as the normal stereo master (difference " + juce::String (diffDb (ref, out), 1) + " dB)");
     }
-    // 7) User presets recall output trim; A/B keeps the listening controls where they are
+    // 7) Your own presets leave the delivery settings (output trim, target, dither) alone, as factory presets do
+    //    (the family rule since 1.8.4), and keep Input Gain; A/B keeps the listening controls where they are
     {
         MasteringAudioProcessor c;
         setUp (c);
-        c.apvts.getParameter (ID::outGain)->setValueNotifyingHost (c.apvts.getParameter (ID::outGain)->convertTo0to1 (-3.0f));
+        auto setP = [&c] (const char* id, float v) { c.apvts.getParameter (id)->setValueNotifyingHost (c.apvts.getParameter (id)->convertTo0to1 (v)); };
+        auto getP = [&c] (const char* id) { return c.apvts.getRawParameterValue (id)->load(); };
+        setP (ID::outGain, -3.0f); setP (ID::target, 1); setP (ID::inGain, 2.5f);
         const juce::String name = "TrimTest " + juce::String (juce::Random::getSystemRandom().nextInt (100000));
         c.saveUserPreset (name);
-        c.apvts.getParameter (ID::outGain)->setValueNotifyingHost (c.apvts.getParameter (ID::outGain)->convertTo0to1 (0.0f));
-        c.loadUserPreset (c.getUserPresetFolder().getChildFile (name + ".mspreset"));
-        c.getUserPresetFolder().getChildFile (name + ".mspreset").deleteFile();
-        check (std::abs (c.makeSettings().outGain + 3.0f) < 0.05f, "user preset recalls its output trim");
+        const auto file = c.getUserPresetFolder().getChildFile (name + ".mspreset");
+        const auto text = file.loadFileAsString();
+        check (! text.contains ("\"outGain\"") && ! text.contains ("\"target\"") && ! text.contains ("\"ditherBits\"") && ! text.contains ("\"ditherShape\"")
+                   && text.contains ("\"inGain\""), "your own presets don't store output trim, target or dither, and do store Input Gain");
+        setP (ID::outGain, -1.0f); setP (ID::target, 4); setP (ID::ditherBits, 1); setP (ID::inGain, 0.0f);
+        c.loadUserPreset (file);
+        check (std::abs (getP (ID::outGain) + 1.0f) < 0.05f && juce::roundToInt (getP (ID::target)) == 4 && juce::roundToInt (getP (ID::ditherBits)) == 1
+                   && std::abs (getP (ID::inGain) - 2.5f) < 0.05f,
+               "loading your own preset leaves output trim, target and dither alone and recalls Input Gain");
+        // a preset saved by 1.4-1.8.3 stored the delivery settings: loading it now ignores them
+        {
+            auto old = juce::XmlDocument::parse (file);
+            auto* e = old->createNewChildElement ("PARAM");
+            e->setAttribute ("id", ID::outGain); e->setAttribute ("value", -6.0);
+            old->writeTo (file);
+            c.loadUserPreset (file);
+            check (std::abs (getP (ID::outGain) + 1.0f) < 0.05f, "an older preset's stored output trim is ignored");
+        }
+        file.deleteFile();
 
         c.selectAB (1);
         c.apvts.getParameter (ID::monitor)->setValueNotifyingHost (c.apvts.getParameter (ID::monitor)->convertTo0to1 (2));
@@ -671,6 +689,33 @@ static void recallTests()
                 if (auto* rb = b.apvts.getParameter (ra->getParameterID()))
                     if (std::abs (ra->getValue() - rb->getValue()) > 1e-6f) bad << ra->getParameterID() << " ";
         check (bad.isEmpty(), "all parameters restored exactly" + (bad.isEmpty() ? juce::String() : ": differ: " + bad));
+    }
+    // 9) pluginval's state test: every control at a random position (switches first left between their steps,
+    //    0.70 = ON), saved, moved to other random positions (0.95: the same ON), restored - back exactly as saved.
+    //    (Bypass, Compare and the monitor mode stay as they are on purpose: see 6.)
+    {
+        MasteringAudioProcessor c;
+        std::vector<juce::RangedAudioParameter*> ps;
+        for (auto* prm : c.getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+                if (rp->getParameterID() != ID::bypass && rp->getParameterID() != ID::matchBypass && rp->getParameterID() != ID::monitor)
+                    ps.push_back (rp);
+        juce::Random rnd (7);
+        int wrong = 0, switches = 0;
+        for (auto* rp : ps) switches += rp->getNumSteps() == 2 ? 1 : 0;
+        for (int round = 0; round < 4; ++round)
+        {
+            std::vector<float> want;
+            for (auto* rp : ps) { rp->setValueNotifyingHost (round == 0 && rp->getNumSteps() == 2 ? 0.7f : rnd.nextFloat()); want.push_back (rp->getValue()); }
+            juce::MemoryBlock st; c.getStateInformation (st);
+            for (auto* rp : ps) rp->setValueNotifyingHost (round == 0 && rp->getNumSteps() == 2 ? 0.95f : rnd.nextFloat());
+            c.setStateInformation (st.getData(), (int) st.getSize());
+            for (size_t i = 0; i < ps.size(); ++i)
+                if (std::abs (ps[i]->getValue() - want[i]) > 1.0e-4f && ++wrong <= 6)
+                    std::printf ("      not restored: %s = %.4f instead of %.4f\n", ps[i]->getName (40).toRawUTF8(), ps[i]->getValue(), want[i]);
+        }
+        check (wrong == 0, "pluginval's state test: random positions and switches left between steps (" + juce::String (switches)
+                           + " switches) come back exactly, 4 rounds");
     }
 }
 
@@ -861,6 +906,82 @@ static void upgradeTests()
         else check (corr < -0.15, "without Mono-Safe the same widening drives correlation to " + juce::String (corr, 2));
     }
 
+    // --- 1.8.5: Mono-safe per band. A mix whose lows and mids are nearly mono and whose highs are wide (side 3 dB
+    // under the mid from 2 kHz up, so the whole high band is wide): at 200 % the highs go out of phase while the whole side still sits far under the
+    // whole mid, so the old full-band check never acted (on real mixes: highs out of phase 29-80 % of the time).
+    {
+        assistant::Spectrum sideDb {};
+        for (int b = 0; b < assistant::NumBands; ++b) sideDb[(size_t) b] = assistant::bandCentres()[(size_t) b] >= 2000.0f ? -3.0f : -18.0f;
+        const auto mix = makeShapedMix (fs, 6.0, assistant::targetCurve (assistant::Curve::Pop), sideDb, 11);
+        for (bool linear : { false, true })
+            for (bool safe : { false, true })
+            {
+                msdsp::Imager img; img.prepare (fs); img.setLinear (linear);
+                msdsp::ImgSettings s; s.on = true; s.linear = linear; s.wMid = s.wHigh = 200.0f; s.safe = safe;
+                auto b = mix;
+                const int n = b.getNumSamples();
+                for (int pos = 0; pos < n; pos += 512) img.process (b, pos, std::min (512, n - pos), s);
+                auto corrAbove = [&] (const juce::AudioBuffer<float>& x, double f, double& sideVsMid)
+                {
+                    // 48 dB/oct (4 cascaded 2nd-order sections), so the near-mono band below doesn't leak in
+                    auto hp = juce::dsp::IIR::Coefficients<float>::makeHighPass (fs, f > 0 ? f : 1000.0);
+                    juce::dsp::IIR::Filter<float> fl[4], fr[4];
+                    for (int j = 0; j < 4; ++j) { fl[j].coefficients = hp; fr[j].coefficients = hp; }
+                    double lr = 0, ll = 0, rr = 0;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        float l = x.getSample (0, i), r = x.getSample (1, i);
+                        if (f > 0) for (int j = 0; j < 4; ++j) { l = fl[j].processSample (l); r = fr[j].processSample (r); }
+                        if (i < n / 2) continue;
+                        lr += (double) l * r; ll += (double) l * l; rr += (double) r * r;
+                    }
+                    sideVsMid = 10.0 * std::log10 ((ll + rr - 2 * lr) / (ll + rr + 2 * lr));
+                    return lr / std::sqrt (ll * rr);
+                };
+                double svm = 0, svmFull = 0;
+                const double hf = corrAbove (b, 4000.0, svm);       // the imager's own high band
+                corrAbove (mix, 0.0, svmFull);
+                double svmIn = 0; const double hfIn = corrAbove (mix, 4000.0, svmIn);
+                const juce::String mode = linear ? "linear-phase" : "IIR";
+                if (safe) check (hf > -0.1, "Mono-Safe per band (" + mode + "): wide highs at 200 % keep their correlation at " + juce::String (hf, 2)
+                                 + " above 4 kHz (whole input: side " + juce::String (svmFull, 1) + " dB under the mid)");
+                else check (hf < -0.15, "without Mono-Safe (" + mode + ") the highs go out of phase: correlation " + juce::String (hf, 2) + " above 4 kHz (input " + juce::String (hfIn, 2) + ", side " + juce::String (svmIn, 1) + " dB vs mid; output side " + juce::String (svm, 1) + " dB)");
+            }
+    }
+
+    // --- 1.8.5: the Multiband's default thresholds work in every band of a typical mix (all three were -20 dB:
+    // the high band of a real mix never reached it), and the parameters' defaults match the DSP's
+    {
+        assistant::Spectrum sideDb {}; sideDb.fill (-18.0f);
+        const auto mix = makeShapedMix (fs, 8.0, assistant::targetCurve (assistant::Curve::Pop), sideDb, 12);
+        auto s = allOffSettings(); s.mb.on = true;
+        MasterChain c; c.prepare (fs);
+        auto b = mix;
+        juce::AudioBuffer<float> tmp (2, 512);
+        int blocks = 0, acting[3] {};
+        for (int pos = 0; pos < b.getNumSamples(); pos += 512)
+        {
+            const int m = std::min (512, b.getNumSamples() - pos);
+            tmp.setSize (2, m, false, false, true);
+            for (int ch = 0; ch < 2; ++ch) tmp.copyFrom (ch, 0, b, ch, pos, m);
+            c.process (tmp, s);
+            ++blocks;
+            for (int k = 0; k < 3; ++k) if (std::abs (c.mb.grLatest[k].load()) > 1.0f) ++acting[k];
+        }
+        const char* names[] { "low", "mid", "high" };
+        for (int k = 0; k < 3; ++k)
+            check (acting[k] > blocks / 50 && acting[k] < blocks * 8 / 10, juce::String ("Multiband defaults: the ") + names[k] + " band (threshold "
+                   + juce::String (s.mb.b[k].thr, 0) + " dB) works on the louder moments of a typical -20 LUFS mix: " + juce::String (100.0 * acting[k] / blocks, 0) + " % of the time");
+        MasteringAudioProcessor p;
+        bool same = true;
+        for (int k = 0; k < 3; ++k)
+        {
+            auto* prm = p.apvts.getParameter (ID::mb (k, "Thr"));
+            same = same && std::abs (prm->convertFrom0to1 (prm->getDefaultValue()) - msdsp::MbSettings {}.b[k].thr) < 0.01f;
+        }
+        check (same, "the Multiband threshold parameters default to the DSP's per-band defaults");
+    }
+
     // --- Tape (Modeled): unity at low level, distortion grows with level and frequency, stays finite ---
     {
         auto sat = [] (int type, float drive) { auto s = allOffSettings(); s.sat = { true, type, drive, 100.0f }; return s; };
@@ -1001,6 +1122,53 @@ static void upgradeTests()
         auto s4 = allOffSettings(); s4.lim.on = true; s4.lim.style = msdsp::LimTransparent;
         std::cout << "        CPU at 48 kHz (% of one core): Tape (Modeled) " << juce::String (cost (s1), 2) << ", linear-phase multiband " << juce::String (cost (s2), 2)
                   << ", linear-phase stereo " << juce::String (cost (s3), 2) << ", Transparent limiter " << juce::String (cost (s4), 2) << std::endl;
+    }
+}
+
+// --diag-mbtone: Multiband at its defaults (everything else off, IIR crossovers): the gain of steady -12 dBFS
+// sines per band, and what log sweeps of several lengths read at the same frequencies (THE_LAB-style).
+static void diagMbTone()
+{
+    const double fs = 48000.0;
+    auto s = allOffSettings(); s.mb.on = true;
+    const float amp = msdsp::dbToGain (-12.0f);
+    const double freqs[] { 50, 100, 300, 1000, 2000, 4000, 8000, 10000, 16000 };
+    std::cout << "Multiband defaults (Low -24 / Mid -20 / High -38 dB, 2:1), sine at -12 dBFS" << std::endl;
+    std::cout << "steady tones (3 s, gain over the last 0.5 s):" << std::endl;
+    for (double f : freqs)
+    {
+        MasterChain c; c.prepare (fs); c.configure (s);
+        const int n = (int) (3.0 * fs);
+        juce::AudioBuffer<float> b (2, n);
+        for (int i = 0; i < n; ++i) { const float v = amp * (float) std::sin (2.0 * juce::MathConstants<double>::pi * f * i / fs); b.setSample (0, i, v); b.setSample (1, i, v); }
+        processInBlocks (c, b, s, 512);
+        const int w = (int) (0.5 * fs);
+        const double g = 20.0 * std::log10 (b.getRMSLevel (0, n - w, w) / (amp / std::sqrt (2.0)));
+        std::cout << "  " << juce::String (f, 0).paddedLeft (' ', 6) << " Hz  " << juce::String (g, 2) << " dB" << std::endl;
+    }
+    for (double len : { 1.0, 5.0, 20.0 })
+    {
+        // exponential sweep 20 Hz .. 22 kHz; read the output envelope (RMS over 1/3 of the time per 1/6 octave) where it passes each frequency
+        MasterChain c; c.prepare (fs); c.configure (s);
+        const int n = (int) (len * fs);
+        const double f0 = 20.0, f1 = 22000.0, K = std::log (f1 / f0);
+        juce::AudioBuffer<float> b (2, n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / fs, ph = 2.0 * juce::MathConstants<double>::pi * f0 * len / K * (std::exp (t / len * K) - 1.0);
+            const float v = amp * (float) std::sin (ph); b.setSample (0, i, v); b.setSample (1, i, v);
+        }
+        processInBlocks (c, b, s, 512);
+        std::cout << "log sweep " << len << " s:";
+        for (double f : freqs)
+        {
+            const int centre = (int) (len * std::log (f / f0) / K * fs);
+            const int w = std::max (64, (int) (len * std::log (std::pow (2.0, 1.0 / 6.0)) / K * fs / 3.0));
+            const int a = juce::jlimit (0, n - w, centre - w / 2);
+            const double g = 20.0 * std::log10 (b.getRMSLevel (0, a, w) / (amp / std::sqrt (2.0)) + 1e-12);
+            std::cout << "  " << juce::String (f, 0) << " Hz " << juce::String (g, 1);
+        }
+        std::cout << std::endl;
     }
 }
 
@@ -1539,12 +1707,164 @@ static int snapshots (const juce::File& dir)
     return 0;
 }
 
+//==============================================================================
+// --diag-song F [curve]: Open Mastering Studio on a real mix. What the Assistant reads and sets (and why), how much
+// the Multiband works at its defaults, whether Mono-Safe Width ever acts at 200 % width, and how close one press of
+// Match Target gets. curve: Assistant curve number (default 3 = Pop).
+static bool gDiagSkipAssistant = false;     // --diag-song F curve --no-assistant
+static void diagSong (const juce::String& path, int curve)
+{
+    using namespace assistant;
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    juce::AudioBuffer<float> mix; double fs = 0; juce::String err;
+    if (! readAudio (fm, juce::File (path), mix, fs, 1200.0, err)) { std::cout << path << ": " << err << std::endl; return; }
+    if (mix.getNumChannels() < 2) { mix.setSize (2, mix.getNumSamples(), true); mix.copyFrom (1, 0, mix, 0, 0, mix.getNumSamples()); }
+    const int n = mix.getNumSamples();
+    std::cout << "# " << juce::File (path).getFileName() << "\n\n" << juce::String (n / fs, 1) << " s, " << (int) fs << " Hz\n";
+
+    // ---- what the Assistant reads
+    const auto prof = analyse (mix, fs);
+    std::cout << "\nAnalysis: integrated " << juce::String (prof.integrated, 1) << " LUFS, LRA " << juce::String (prof.lra, 1) << " LU, true peak "
+              << juce::String (prof.truePeak, 1) << " dBTP, crest (median 100 ms peak-RMS) " << juce::String (prof.crest, 1) << " dB\n";
+    const char* bn[3] { "low (<150 Hz)", "mid", "high (>4 kHz)" };
+    std::cout << "\n| Band | P50 | P90 | P98 | P98 - P50 (spread) | side/mid | correlation |\n|---|---|---|---|---|---|---|\n";
+    for (int b = 0; b < 3; ++b)
+        std::cout << "| " << bn[b] << " | " << juce::String (prof.bandP50[b], 1) << " | " << juce::String (prof.bandP90[b], 1) << " | " << juce::String (prof.bandP98[b], 1)
+                  << " | " << juce::String (prof.bandP98[b] - prof.bandP50[b], 1) << " dB | " << juce::String (prof.sideRatio[b], 1) << " dB | "
+                  << juce::String (prof.correlation[b], 2) << " |\n";
+    std::cout << "| full band | " << juce::String (prof.fullP50, 1) << " | " << juce::String (prof.fullP90, 1) << " | | P90 - P50: "
+              << juce::String (prof.fullP90 - prof.fullP50, 1) << " dB | | |\n";
+    std::cout << "\nMultiband triggers: boomy = low spread > 12 dB (" << juce::String (prof.bandP98[0] - prof.bandP50[0], 1) << "), harsh = high spread > 14 dB ("
+              << juce::String (prof.bandP98[2] - prof.bandP50[2], 1) << ")\n";
+
+    // ---- what it sets, per style
+    ChainSettings base;
+    auto render = [&] (const ChainSettings& s, std::function<void (MasterChain&, int)> perBlock = {})
+    {
+        MasterChain c; c.prepare (fs);
+        auto b = mix;
+        juce::AudioBuffer<float> tmp (2, 512);
+        for (int pos = 0; pos < n; pos += 512)
+        {
+            const int m = std::min (512, n - pos);
+            tmp.setSize (2, m, false, false, true);
+            for (int ch = 0; ch < 2; ++ch) tmp.copyFrom (ch, 0, b, ch, pos, m);
+            c.process (tmp, s);
+            if (perBlock) perBlock (c, pos);
+            for (int ch = 0; ch < 2; ++ch) b.copyFrom (ch, pos, tmp, ch, 0, m);
+        }
+        const int L = c.getLatency();
+        juce::AudioBuffer<float> o (2, n - L);
+        for (int ch = 0; ch < 2; ++ch) o.copyFrom (ch, 0, b, ch, L, n - L);
+        return o;
+    };
+    auto loud = [&] (const juce::AudioBuffer<float>& b, float& I, float& tp)
+    {
+        msdsp::LoudnessMeter m; m.prepare (fs);
+        m.process (b.getReadPointer (0), b.getReadPointer (1), b.getNumSamples());
+        I = m.integrated.load(); tp = m.truePeak.load();
+    };
+    if (! gDiagSkipAssistant)
+    for (auto style : { Style::Dynamic, Style::Balanced, Style::Loud })
+    {
+        Request rq; rq.curve = (Curve) curve; rq.style = style;
+        const auto r = run (mix, fs, prof, rq, base);
+        const auto& s = r.settings;
+        float I, tp; loud (render (s), I, tp);
+        std::cout << "\n## Assistant, " << styleNames()[(int) style] << " (curve " << curveInfo ((Curve) curve).name << ")\n\n"
+                  << "Input " << juce::String (s.inGain, 1) << " dB; EQ low shelf " << juce::String (s.eq.lsGain, 1) << ", bells " << juce::String (s.eq.pg[0], 1) << " / "
+                  << juce::String (s.eq.pg[1], 1) << " / " << juce::String (s.eq.pg[2], 1) << " dB @ " << (int) s.eq.pf[0] << " / " << (int) s.eq.pf[1] << " / " << (int) s.eq.pf[2]
+                  << " Hz, high shelf " << juce::String (s.eq.hsGain, 1) << "; Multiband " << (s.mb.on ? "ON" : "off");
+        if (s.mb.on) for (int b = 0; b < 3; ++b) std::cout << " [" << juce::String (s.mb.b[b].thr, 1) << " dB " << juce::String (s.mb.b[b].ratio, 1) << ":1]";
+        std::cout << "; limiter gain " << juce::String (s.lim.gain, 1) << " dB; imager " << (s.img.on ? "ON" : "off");
+        if (s.img.on) std::cout << " (" << (int) s.img.wLow << " / " << (int) s.img.wMid << " / " << (int) s.img.wHigh << " %)";
+        std::cout << "\nResult: " << juce::String (I, 1) << " LUFS (target " << juce::String (r.targetLufs, 1) << "), " << juce::String (tp, 2) << " dBTP; limiter "
+                  << juce::String (r.avgLimiterGr, 1) << " dB, glue " << juce::String (r.avgGlueGr, 1) << " dB on average; tone distance "
+                  << juce::String (r.distanceBefore, 1) << " -> " << juce::String (r.distanceAfter, 1) << " dB\nNotes: " << r.notes.joinIntoString (" | ") << "\n";
+    }
+
+    // ---- Multiband at its defaults (per band since 1.8.5; 2:1), alone
+    {
+        ChainSettings s; s.lim.on = false; s.mb.on = true;
+        std::vector<float> gr[3];
+        render (s, [&] (MasterChain& c, int) { for (int b = 0; b < 3; ++b) gr[b].push_back (c.mb.grLatest[b].load()); });
+        std::cout << "\n## Multiband at its defaults (" << juce::String (s.mb.b[0].thr, 0) << " / " << juce::String (s.mb.b[1].thr, 0) << " / "
+                  << juce::String (s.mb.b[2].thr, 0) << " dB, 2:1), nothing else\n\n| Band | Time reducing > 1 dB | > 3 dB | median reduction | 95th pct |\n|---|---|---|---|---|\n";
+        for (int b = 0; b < 3; ++b)
+        {
+            auto v = gr[b]; for (auto& x : v) x = std::abs (x);
+            int c1 = 0, c3 = 0; for (float x : v) { if (x > 1) ++c1; if (x > 3) ++c3; }
+            std::sort (v.begin(), v.end());
+            std::cout << "| " << bn[b] << " | " << juce::String (100.0 * c1 / v.size(), 0) << " % | " << juce::String (100.0 * c3 / v.size(), 0) << " % | "
+                      << juce::String (v[v.size() / 2], 1) << " dB | " << juce::String (v[(size_t) (0.95 * (v.size() - 1))], 1) << " dB |\n";
+        }
+    }
+
+    // ---- Mono-Safe Width: 200 % on mids and highs, with and without it: how often the highs (the imager's own
+    // band above 4 kHz, 48 dB/oct) are out of phase in 100 ms moments
+    {
+        ChainSettings s; s.lim.on = false; s.img.on = true; s.img.wMid = 200; s.img.wHigh = 200;
+        const auto off = render (s);
+        s.img.safe = true;
+        const auto on = render (s);
+        const int hop = (int) (0.1 * fs);
+        // share of 100 ms moments with correlation < 0, and < -0.2 (clearly out of phase)
+        auto outOfPhase = [&] (const juce::AudioBuffer<float>& x, double& lowest, double& clearly)
+        {
+            auto hp = juce::dsp::IIR::Coefficients<float>::makeHighPass (fs, 4000.0);
+            juce::dsp::IIR::Filter<float> fl[4], fr[4];
+            for (int j = 0; j < 4; ++j) { fl[j].coefficients = hp; fr[j].coefficients = hp; }
+            double sll = 0, srr = 0, slr = 0; int k = 0, neg = 0, neg2 = 0, frames = 0; lowest = 1;
+            for (int i = 0; i < x.getNumSamples(); ++i)
+            {
+                float l = x.getSample (0, i), r = x.getSample (1, i);
+                for (int j = 0; j < 4; ++j) { l = fl[j].processSample (l); r = fr[j].processSample (r); }
+                sll += l * l; srr += r * r; slr += l * r;
+                if (++k == hop)
+                {
+                    if (sll > 1e-9 && srr > 1e-9)
+                    {
+                        const double c = slr / std::sqrt (sll * srr); lowest = std::min (lowest, c); ++frames;
+                        if (c < 0) ++neg;
+                        if (c < -0.2) ++neg2;
+                    }
+                    sll = srr = slr = 0; k = 0;
+                }
+            }
+            clearly = 100.0 * neg2 / std::max (1, frames);
+            return 100.0 * neg / std::max (1, frames);
+        };
+        double loOff = 1, loOn = 1, loIn = 1, cOff = 0, cOn = 0, cIn = 0;
+        const double pOff = outOfPhase (off, loOff, cOff), pOn = outOfPhase (on, loOn, cOn), pIn = outOfPhase (mix, loIn, cIn);
+        std::cout << "\n## Mono-Safe Width at 200 % (mids and highs)\n\nAbove 4 kHz, share of 100 ms moments with correlation < 0 / < -0.2 (lowest):\n\n"
+                  << "| | < 0 | < -0.2 | lowest |\n|---|---|---|---|\n"
+                  << "| the mix itself | " << juce::String (pIn, 0) << " % | " << juce::String (cIn, 0) << " % | " << juce::String (loIn, 2) << " |\n"
+                  << "| 200 %, Mono-Safe off | " << juce::String (pOff, 0) << " % | " << juce::String (cOff, 0) << " % | " << juce::String (loOff, 2) << " |\n"
+                  << "| 200 %, Mono-Safe on | " << juce::String (pOn, 0) << " % | " << juce::String (cOn, 0) << " % | " << juce::String (loOn, 2) << " |\n";
+    }
+
+    // ---- Match Target: one press, then a second (the plugin adds target - measured to the limiter gain)
+    {
+        ChainSettings s; const float target = -14.0f;
+        float I, tp; loud (render (s), I, tp);
+        std::cout << "\n## Match Target (-14 LUFS, limiter on, default settings)\n\nBefore: " << juce::String (I, 1) << " LUFS";
+        for (int press = 1; press <= 2; ++press)
+        {
+            s.lim.gain = juce::jlimit (0.0f, 24.0f, s.lim.gain + (target - I));
+            loud (render (s), I, tp);
+            std::cout << "; after press " << press << ": limiter gain " << juce::String (s.lim.gain, 1) << " dB -> " << juce::String (I, 1) << " LUFS, " << juce::String (tp, 2) << " dBTP";
+        }
+        std::cout << "\n";
+    }
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
     // Tuning aid for the tape model's solver (MS_SUB = max sub-steps, MS_Q = step size in q)
     if (auto v = juce::SystemStats::getEnvironmentVariable ("MS_SUB", {}); v.isNotEmpty()) msdsp::TapeModel::MaxSubsteps = v.getIntValue();
     if (auto v = juce::SystemStats::getEnvironmentVariable ("MS_Q", {}); v.isNotEmpty()) msdsp::TapeModel::SubstepQ = v.getDoubleValue();
+    if (argc > 2 && juce::String (argv[1]) == "--diag-song") { gDiagSkipAssistant = argc > 4 && juce::String (argv[4]) == "--no-assistant"; diagSong (juce::String (argv[2]), argc > 3 ? juce::String (argv[3]).getIntValue() : 3); return 0; }
     if (argc > 2 && juce::String (argv[1]) == "--snapshots") return snapshots (juce::File (juce::String (argv[2])));
     if (argc > 1 && juce::String (argv[1]) == "--layout") { layoutTests(); eqLabelTests(); moduleViewTests(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--programs") { programReportingTests(); return failures == 0 ? 0 : 1; }
@@ -1582,6 +1902,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--recall") { recallTests(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--upgrades") { upgradeTests(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--spur") { spurProbe(); return 0; }
+    if (argc > 1 && juce::String (argv[1]) == "--diag-mbtone") { diagMbTone(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--rate") { rateProbe(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--tapecpu") { tapeCpuProbe(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--clicks") { auto c = clickScan (argc > 2); std::cout << c.size() << " clicking change(s)" << std::endl; return 0; }

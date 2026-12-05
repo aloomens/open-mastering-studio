@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(MasteringStudio VERSION 1.8.2 LANGUAGES C CXX)
+project(MasteringStudio VERSION 1.8.5 LANGUAGES C CXX)
 
 # Product name shown to users (files, window, DAW). The CMake target, plugin codes and the saved-state tag
 # stay "MasteringStudio" / Msto / Msst, so sessions made with earlier versions still find and load the plugin.
@@ -71,6 +71,12 @@ juce_add_binary_data(MasteringStudioAssets SOURCES Resources/icon_big.png Resour
 set_target_properties(MasteringStudioAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 target_sources(MasteringStudio PRIVATE ${MS_SOURCES})
+# Linux app file without spaces (easier to start from a terminal); the window title, settings and
+# plugin names keep the product name. Windows keeps "Open Mastering Studio.exe".
+if(UNIX AND NOT APPLE)
+    set_target_properties(MasteringStudio_Standalone PROPERTIES OUTPUT_NAME "OpenMasteringStudio")
+endif()
+
 target_compile_definitions(MasteringStudio PUBLIC ${MS_DEFS})
 
 # ---- ASIO for the standalone app (Steinberg ASIO SDK in external/asiosdk) ----

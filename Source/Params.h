@@ -187,10 +187,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     addFloat (ID::mbXHigh, "MB Crossover High", freqRange (1000.0f, 16000.0f), 4000.0f, ParamText::hz);
     const char* bandNames[] { "Low", "Mid", "High" };
     const float attDef[] { 30.0f, 15.0f, 5.0f }, relDef[] { 250.0f, 150.0f, 100.0f };
+    // 1.8.5: a threshold per band, near where each band of an unmastered mix peaks (it was -20 dB for all three:
+    // the high band of a real mix peaks around -36 dB and never reached it). Must match msdsp::MbSettings.
+    const float thrDef[] { -24.0f, -20.0f, -38.0f };
     for (int b = 0; b < 3; ++b)
     {
         const String n = String ("MB ") + bandNames[b] + " ";
-        addFloat (ID::mb (b, "Thr"),   n + "Threshold", { -60.0f, 0.0f, 0.1f }, -20.0f, ParamText::db);
+        addFloat (ID::mb (b, "Thr"),   n + "Threshold", { -60.0f, 0.0f, 0.1f }, thrDef[b], ParamText::db);
         addFloat (ID::mb (b, "Ratio"), n + "Ratio",     skewed (1.0f, 10.0f, 3.0f, 0.01f), 2.0f, ParamText::ratio);
         addFloat (ID::mb (b, "Att"),   n + "Attack",    skewed (0.1f, 200.0f, 15.0f), attDef[b], ParamText::ms);
         addFloat (ID::mb (b, "Rel"),   n + "Release",   skewed (10.0f, 2000.0f, 200.0f), relDef[b], ParamText::ms);

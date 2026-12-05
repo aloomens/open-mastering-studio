@@ -61,6 +61,15 @@ The standalone `.exe` is a single file; copy it anywhere.
 
 The version shows next to the **OPEN MASTERING STUDIO** title in both the app and the plugin, and in the standalone window's title bar. Windows shows the same version under right-click → Properties → Details for both files. Before 1.6.2, those Properties wrongly said 1.2.0.
 
+### 1.8.5
+
+- **Multiband: a starting threshold for each band.** The defaults are now −24 dB (low), −20 dB (mid) and −38 dB (high); they were −20 dB for all three. On real unmastered mixes the high band peaks far lower than the others, so it never reached −20 dB and did nothing, and the low band barely worked. With the new defaults all three bands work when you turn Multiband on by hand. Saved sessions, your presets and the factory presets keep their own thresholds; the Master Assistant sets its own as before.
+- **Mono-Safe width now checks each band on its own.** With wide settings (up to 200 %), the highs could still go out of phase while the full mix looked safe. Mono-Safe now judges the low, mid and high bands separately, in IIR and linear-phase mode, and keeps the whole-mix check as a last guard. On two real songs at 200 % width, the time the highs above 4 kHz were clearly out of phase fell from 14 % to 1 % and from 60 % to 10 %. Sessions with Mono-Safe on will sound a little narrower in the highs where they were going out of phase.
+- **Presets follow one rule** (shared by all Open Studio plugins): a preset holds the sound and leaves alone what belongs to your delivery or is only for listening. Factory presets and your own now both leave **Output trim**, **loudness target** and **dither** as they are, besides Compare, Level Match and Monitor. Your own presets saved before 1.8.4 still load; their delivery settings are ignored. See [Presets](#presets).
+- **Settings come back exactly.** Some hosts (and pluginval's tests) could leave a switch slightly off its step; reopening a session could then miss restoring it. Each control's exact position is now saved too, and older sessions load as before.
+- **Linux beta:** the standalone app file is now `OpenMasteringStudio` (no spaces), easier to start from a terminal. The plugins and the window title keep the product name.
+- New tests: `MasteringTest --diag-song <file>` checks the Assistant, Multiband and Mono-Safe on a real mix.
+
 ### 1.8.2
 
 - **Linux beta:** a native Linux build with VST3, LV2 and the standalone app, published as a separate pre-release (see [Linux (beta)](#linux-beta)). The Windows download is unchanged apart from the points below.
@@ -230,12 +239,23 @@ True peak is checked against exact band-limited reconstruction (a 256-tap sinc).
 
 - **Projects, presets and A/B slots recall exactly.** The test suite renders the same audio both ways and confirms the output is bit-identical.
 - **Compare, Level Match and Monitor are left as they are.** They're listening aids, so a session saved while you were in Compare or Mono doesn't reopen sounding different.
-- **User presets also store output trim, loudness target and dither**, so they come back exactly as saved. Presets saved before 1.4 don't contain these and leave them unchanged. Factory presets still leave them unchanged.
+- **Presets leave output trim, loudness target and dither alone** (your delivery settings; see **Presets**). A/B slots and undo keep them.
 - **The Compare level match is saved with the session**, so it's correct straight after reopening.
 
 ## Presets
 
-Factory presets: Default, Streaming Ready (−14), Loud & Punchy (−9), Warm Analog, Wide & Airy, Bass Control, Gentle Glue and Podcast / Voice (−16).
+**Factory presets:** Default, Streaming Ready (−14), Loud & Punchy (−9), Warm Analog, Wide & Airy, Bass Control, Gentle Glue and Podcast / Voice (−16).
+
+**Your own presets:** **Save** (or **Save preset...** in the preset box) names the current master and keeps it under **User** in the preset box (saving under an existing name replaces it); **<** and **>** step through the factory presets, and **Open presets folder** shows the files. Your presets are `.mspreset` files in `Documents\Open Mastering Studio\Presets` (`~/Documents/Open Mastering Studio/Presets` on Linux), shared by the app and the plugin. Copy the folder to move them to another computer.
+
+**What a preset saves:** the sound. Every module's settings, including their on switches, and **Input Gain**, which is part of the master's sound (the Assistant sets it).
+
+**What a preset leaves alone** (factory presets and your own), because it belongs to your delivery or is only for listening:
+
+- **Compare**, **Level Match** and **Monitor**: listening aids.
+- **Output trim**, **loudness target** and **dither**: your delivery settings.
+
+(Before 1.8.4, your own presets stored the delivery settings too; loading such a preset now ignores them.)
 
 Your DAW's program/preset display follows along:
 
@@ -244,7 +264,6 @@ Your DAW's program/preset display follows along:
 - **Reopened sessions** come back with the program they were saved with.
 - **When the DAW re-sends the current program while reopening a session**, your tweaks are kept rather than overwritten.
 
-**Save** stores your own presets in `Documents\Open Mastering Studio\Presets`, including output trim, loudness target and dither. Factory presets leave those three alone. No preset changes Compare, Level Match or Monitor, since those are listening aids.
 
 ## Master Assistant
 

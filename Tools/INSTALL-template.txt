@@ -39,6 +39,10 @@ Run Standalone\Open Mastering Studio.exe from anywhere (Desktop, USB stick, etc.
   2. Shape the master while it plays.
   3. Choose a format and click Export Master...
 
+1.8.5: Multiband starts at a threshold per band (-24 / -20 / -38 dB), so the
+       high band works too; Mono-Safe width checks each band; presets leave
+       Output trim, loudness target and dither alone (see Presets below);
+       every setting comes back exactly when a session reopens.
 1.8.2: the About box gives the contact for questions, ideas and problems:
        openstudio.plugins@gmail.com or GitHub Discussions. A Linux beta is
        available as a separate pre-release on GitHub.
@@ -62,6 +66,16 @@ not code-signed), click "More info" and then "Run anyway".
 
 For live input instead of a file, use Options > Audio/MIDI Settings..., then
 untick "Mute audio input".
+
+Presets
+-------
+* Factory presets and your own: Save (or "Save preset..." in the preset box) keeps the
+  current master under "User" (same name = replace); "Open presets folder" shows the files.
+* A preset saves the sound: every module's settings, their on switches and Input Gain.
+* Presets (factory and your own) leave Compare, Level Match, Monitor, Output trim,
+  loudness target and dither alone: they are for listening and for your delivery.
+* Your presets are in Documents\Open Mastering Studio\Presets, shared by the app and the
+  plugin.
 
 Upgrading from Mastering Studio (1.7.5 and earlier)
 ---------------------------------------------------

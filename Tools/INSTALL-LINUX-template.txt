@@ -10,7 +10,7 @@ Contents
 --------
   VST3/Open Mastering Studio.vst3     The VST3 plugin (a folder - keep it whole)
   LV2/Open Mastering Studio.lv2       The LV2 plugin (a folder - keep it whole)
-  Standalone/Open Mastering Studio    The standalone app (runs from anywhere)
+  Standalone/OpenMasteringStudio      The standalone app (runs from anywhere)
   install.sh                          Copies both plugins into your home folder
   README.md                           Full manual: signal chain, meters, presets, export
   MEASUREMENTS.md                     Measured distortion, aliasing, true peak, latency, CPU
@@ -42,9 +42,10 @@ LV2, not both on one track: they sound the same.
 
 Use the standalone app
 ----------------------
-Run Standalone/Open Mastering Studio (double-click it, or start it from a
-terminal). If your file manager opens it as a file, right-click it and make
-it executable, or run: chmod +x "Standalone/Open Mastering Studio"
+Run Standalone/OpenMasteringStudio (double-click it, or start it from a
+terminal: ./OpenMasteringStudio). If your file manager opens it as a file,
+right-click it and make it executable, or run:
+    chmod +x Standalone/OpenMasteringStudio
   1. Choose your audio output under Options > Audio/MIDI Settings...
      (ALSA "default" goes through PulseAudio/PipeWire; or use JACK).
   2. Click Open..., or drag a WAV / AIFF / FLAC / MP3 / OGG file onto the window.

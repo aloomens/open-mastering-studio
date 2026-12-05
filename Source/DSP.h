@@ -332,7 +332,8 @@ struct CompCore
 
 //==============================================================================
 struct BandSettings { float thr = -20, ratio = 2, att = 15, rel = 150, gain = 0; bool bypass = false, solo = false; };
-struct MbSettings  { bool on = false; float xLow = 150, xHigh = 4000; BandSettings b[3]; bool linear = false, autoRelease = false; };
+// default thresholds per band: the same as the parameters' defaults (Params.h)
+struct MbSettings  { bool on = false; float xLow = 150, xHigh = 4000; BandSettings b[3] { { -24.0f }, { -20.0f }, { -38.0f } }; bool linear = false, autoRelease = false; };
 
 class ThreeBandSplit
 {
@@ -933,6 +934,7 @@ public:
         split.reset(); apM1.reset(); apM2.reset(); apMono.reset(); hpMono.reset(); lin.reset();
         std::fill (midDelay.begin(), midDelay.end(), 0.0f); mdPos = 0;
         eMid = eSide = eIn = 0.0f; safeGain = 1.0f;
+        for (int k = 0; k < 3; ++k) { eMb[k] = eSb[k] = 0.0f; gB[k] = 1.0f; }
     }
 
     void setLinear (bool on) { if (on != linear) { linear = on; reset(); } }
@@ -954,10 +956,22 @@ public:
             FirShape sh; sh.kind = FirShape::SideWidth;
             sh.p = { s.xLow, std::max (s.xHigh, s.xLow * 1.5f), wt[0], wt[1], wt[2], s.monoFreq, s.monoBass ? 1.0f : 0.0f };
             lin.setTarget (0, sh);
+            split.setFreqs (s.xLow, s.xHigh);                       // (detection only in this mode)
             const int dl = (int) midDelay.size();
             for (int i = 0; i < n; ++i)
             {
                 const float m = 0.5f * (L[i] + R[i]), sd = 0.5f * (L[i] - R[i]);
+                // Mono-safe per band, measured on the input (the FIR's latency makes it a look-ahead): the
+                // narrowed widths go to the FIR, which glides to them. Set every sample, so the target the FIR
+                // takes at its own block boundary doesn't depend on the host's buffer size.
+                const float amt = safeAmt.next (s.safe ? 1.0f : 0.0f);
+                float bS[3], bM[3];
+                split.split (0, sd, bS[0], bS[1], bS[2]);
+                split.split (1, m, bM[0], bM[1], bM[2]);
+                bandSafety (bM, bS, wt);
+                for (int k = 0; k < 3; ++k) sh.p[(size_t) (2 + k)] = wt[k] * (1.0f + amt * (gB[k] - 1.0f));
+                lin.setTarget (0, sh);
+
                 midDelay[(size_t) mdPos] = m;
                 if (++mdPos == dl) mdPos = 0;
                 const float mOut = midDelay[(size_t) mdPos];         // oldest = latency samples ago
@@ -965,7 +979,7 @@ public:
                 lin.write (0, sd);
                 float sOut = lin.filtered (0, 0);
                 lin.advance();
-                sOut *= safety (mOut, sOut, sIn, s.safe);
+                sOut *= safety (mOut, sOut, sIn, amt);
                 L[i] = mOut + sOut; R[i] = mOut - sOut;
             }
             return;
@@ -989,9 +1003,13 @@ public:
                 for (int k = 0; k < 3; ++k) w[k] += sm * (wt[k] - w[k]);
                 const float m = 0.5f * (L[i] + R[i]), sd = 0.5f * (L[i] - R[i]);
                 float mAp = apM2.processSample (0, apM1.processSample (0, m));
-                float lo, mid, hi;
-                split.split (0, sd, lo, mid, hi);
-                float sOut = lo * w[0] + mid * w[1] + hi * w[2];
+                float bS[3], bM[3];
+                split.split (0, sd, bS[0], bS[1], bS[2]);
+                split.split (1, m, bM[0], bM[1], bM[2]);              // the mid, split the same way (detection only)
+                const float amt = safeAmt.next (s.safe ? 1.0f : 0.0f);
+                bandSafety (bM, bS, w);
+                float sOut = 0.0f;
+                for (int k = 0; k < 3; ++k) sOut += bS[k] * w[k] * (1.0f + amt * (gB[k] - 1.0f));
                 // Mono bass: high-pass the side and give the mid the matching all-pass, so the two stay
                 // aligned above the cutoff. Both filters always run; switching crossfades (exactly the
                 // old signal when off).
@@ -999,7 +1017,7 @@ public:
                 const float sHp = hpMono.processSample (0, sOut), mApMono = apMono.processSample (0, mAp);
                 sOut += a * (sHp - sOut);
                 mAp += a * (mApMono - mAp);
-                sOut *= safety (mAp, sOut, sd, s.safe);
+                sOut *= safety (mAp, sOut, sd, amt);
                 L[i] = mAp + sOut; R[i] = mAp - sOut;
             }
         }
@@ -1009,7 +1027,10 @@ private:
     // Mono-safe width: if the widened side carries more energy than the mid (L/R correlation below 0)
     // and more than the input already had, turn the side down until it doesn't. Smoothed (20 ms
     // down, 300 ms back), so it acts like a gentle width limiter rather than a switch.
-    inline float safety (float mOut, float sOut, float sIn, bool on) noexcept
+    // 1.8.5: judged per band first (bandSafety), since a mix's lows and low mids outweigh its highs: the highs
+    // could go out of phase while the whole side still sat under the whole mid. This full-band check stays
+    // as the last guard.
+    inline float safety (float mOut, float sOut, float sIn, float amt) noexcept
     {
         eMid += envC * (mOut * mOut - eMid);
         eSide += envC * (sOut * sOut - eSide);
@@ -1017,8 +1038,20 @@ private:
         const float allowed = std::max (eMid, eIn);
         const float want = eSide > allowed && eSide > 1.0e-12f ? std::sqrt (allowed / eSide) : 1.0f;
         safeGain += (want < safeGain ? safeAtt : safeRel) * (want - safeGain);
-        const float amt = safeAmt.next (on ? 1.0f : 0.0f);
         return 1.0f + amt * (safeGain - 1.0f);
+    }
+    // Per band: the band's widened side may not outweigh the band's mid, nor what the band's side already had.
+    inline void bandSafety (const float* mB, const float* sB, const float* width) noexcept
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            eMb[k] += envC * (mB[k] * mB[k] - eMb[k]);
+            eSb[k] += envC * (sB[k] * sB[k] - eSb[k]);
+            const float wide = width[k] * width[k] * eSb[k], allowed = std::max (eMb[k], eSb[k]);
+            const float want = wide > allowed && wide > 1.0e-12f ? std::sqrt (allowed / wide) : 1.0f;
+            gB[k] += (want < gB[k] ? safeAtt : safeRel) * (want - gB[k]);
+            if (want >= 1.0f && gB[k] > 0.9995f) gB[k] = 1.0f;     // back to exactly unity (no endless FIR redesigns)
+        }
     }
 
     double fs = 44100;
@@ -1031,6 +1064,7 @@ private:
     Smooth monoAmt, safeAmt;
     float w[3] { 1, 1, 1 }, m1 = -1, m2 = -1, mf = -1;
     float envC = 0.001f, safeAtt = 0.001f, safeRel = 0.0001f, eMid = 0, eSide = 0, eIn = 0, safeGain = 1.0f;
+    float eMb[3] {}, eSb[3] {}, gB[3] { 1.0f, 1.0f, 1.0f };
     bool first = true, linear = false;
 };
 

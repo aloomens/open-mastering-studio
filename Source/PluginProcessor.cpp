@@ -65,8 +65,9 @@ bool isListeningControl (const juce::String& id)
     return id == ID::bypass || id == ID::matchBypass || id == ID::monitor;
 }
 
-// Factory presets also leave your delivery settings (output trim, loudness target, dither) alone.
-// User presets store and recall them, so a preset sounds exactly as it did when saved.
+// Presets (factory and your own, the family rule since 1.8.4) also leave your delivery settings (output trim,
+// loudness target, dither) alone. Input Gain is part of the sound here (the Assistant sets it), so presets keep it.
+// Your own presets stored and recalled the delivery settings before 1.8.4; loading such a file now ignores them.
 bool isPresetExempt (const juce::String& id)
 {
     return isListeningControl (id) || id == ID::outGain || id == ID::target || id == ID::ditherBits || id == ID::ditherShape;
@@ -383,9 +384,44 @@ juce::AudioProcessorEditor* MasteringAudioProcessor::createEditor()
     return new MasteringAudioProcessorEditor (*this);
 }
 
+namespace
+{
+// Each parameter's exact 0..1 position goes into the saved state too ("norm", since 1.8.3): APVTS saves the real
+// value, and a switch the host left between its steps (0.70 = ON) can't be told from 1.00 by that alone.
+void storeExactPositions (juce::AudioProcessorValueTreeState& apvts, juce::ValueTree& state)
+{
+    for (auto child : state)
+        if (auto* rp = apvts.getParameter (child.getProperty ("id").toString()))
+            child.setProperty ("norm", (double) rp->getValue(), nullptr);
+}
+
+// After replaceState: APVTS skips a parameter whose real value already matches (a switch the host left at 0.70
+// still reads ON), so put each one exactly where the state says - its saved 0..1 position while that still means the
+// saved value (sessions before 1.8.3, A/B slots and undo states have none), else the value itself.
+void restoreExactPositions (juce::AudioProcessorValueTreeState& apvts, const juce::ValueTree& state,
+                            std::initializer_list<const char*> leave)
+{
+    for (const auto& child : state)
+    {
+        const auto id = child.getProperty ("id").toString();
+        auto* rp = apvts.getParameter (id);
+        if (rp == nullptr || ! child.hasProperty ("value")
+            || std::any_of (leave.begin(), leave.end(), [&id] (const char* l) { return id == l; }))
+            continue;
+        const float value = child.getProperty ("value");
+        const double norm = child.getProperty ("norm", -1.0);
+        const bool normFits = norm >= 0.0 && norm <= 1.0
+                              && std::abs (rp->convertFrom0to1 ((float) norm) - value) <= 1.0e-3f * std::max (1.0f, std::abs (value));
+        const float target = normFits ? (float) norm : rp->convertTo0to1 (value);
+        if (! juce::exactlyEqual (rp->getValue(), target)) rp->setValueNotifyingHost (target);
+    }
+}
+} // namespace
+
 void MasteringAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    storeExactPositions (apvts, state);
     state.setProperty ("preset", currentPresetName, nullptr);
     juce::ValueTree as ("Assistant");
     as.setProperty ("curve", assistantOptions.curve, nullptr);
@@ -405,6 +441,7 @@ void MasteringAudioProcessor::replaceStateKeepingListening (const juce::ValueTre
     for (auto* id : { ID::bypass, ID::matchBypass, ID::monitor })
         keep.push_back ({ id, apvts.getParameter (id)->getValue() });
     apvts.replaceState (tree);
+    restoreExactPositions (apvts, tree, { ID::bypass, ID::matchBypass, ID::monitor });
     for (auto& [id, v] : keep) apvts.getParameter (id)->setValueNotifyingHost (v);
 }
 
@@ -520,7 +557,7 @@ bool MasteringAudioProcessor::saveUserPreset (const juce::String& name)
     if (! folder.createDirectory()) return false;
     auto state = apvts.copyState();
     for (int i = state.getNumChildren(); --i >= 0;)
-        if (isListeningControl (state.getChild (i).getProperty ("id").toString())) state.removeChild (i, nullptr);
+        if (isPresetExempt (state.getChild (i).getProperty ("id").toString())) state.removeChild (i, nullptr);
     state.setProperty ("preset", clean, nullptr);
     auto xml = state.createXml();
     if (xml == nullptr || ! xml->writeTo (folder.getChildFile (clean + ".mspreset"))) return false;
@@ -533,13 +570,13 @@ bool MasteringAudioProcessor::loadUserPreset (const juce::File& file)
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr) return false;
     auto tree = juce::ValueTree::fromXml (*xml);
-    // Sound parameters missing from the file go to defaults; output trim, target and dither are
-    // recalled when the preset stored them (presets saved by 1.0-1.3 did not).
+    // Sound parameters missing from the file go to defaults; output trim, target and dither stay as they are
+    // (presets saved by 1.4-1.8.3 stored them: ignored since 1.8.4).
     resetAllToDefaults();
     for (const auto& child : tree)
     {
         const auto id = child.getProperty ("id").toString();
-        if (id.isNotEmpty() && ! isListeningControl (id) && child.hasProperty ("value"))
+        if (id.isNotEmpty() && ! isPresetExempt (id) && child.hasProperty ("value"))
             setParam (id, (float) child.getProperty ("value"));
     }
     currentPresetName = file.getFileNameWithoutExtension();
