@@ -39,6 +39,9 @@ Run Standalone\Open Mastering Studio.exe from anywhere (Desktop, USB stick, etc.
   2. Shape the master while it plays.
   3. Choose a format and click Export Master...
 
+1.8.6: Saturation Mix below 100 % lines up exactly (the very top end no longer
+       dips); latency is one sample longer (355 / 363 / 459 samples at
+       44.1 / 48 / 96 kHz).
 1.8.5: Multiband starts at a threshold per band (-24 / -20 / -38 dB), so the
        high band works too; Mono-Safe width checks each band; presets leave
        Output trim, loudness target and dither alone (see Presets below);

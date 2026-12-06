@@ -4,6 +4,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "LabMeasurements.h"
+#include <complex>
 
 //==============================================================================
 // Allocation counter: replaces global new/delete for this test program. Allocations are counted
@@ -1054,6 +1055,48 @@ static void upgradeTests()
         }
     }
 
+    // --- Saturation Mix: the wet path lines up with the dry path to a fraction of a degree ---
+    // Up to 1.8.5 the oversampler's quarter-sample delay was rounded away: the wet path ran 0.25 sample
+    // late (-37.5 deg at 20 kHz), so Mix 50 % dipped the top end (-0.12 dB at 10 kHz, -0.48 dB at 20 kHz)
+    // and the reported latency was a quarter sample short. Low level (-30 dBFS), so the curves are linear.
+    {
+        auto toneC = [] (const std::vector<float>& x, double f, double rate)
+        {
+            std::complex<double> acc; double wsum = 0; const int n = (int) x.size();
+            for (int i = 0; i < n; ++i)
+            {
+                const double w = 0.5 - 0.5 * std::cos (2.0 * juce::MathConstants<double>::pi * i / n);
+                acc += x[(size_t) i] * w * std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * f * i / rate); wsum += w;
+            }
+            return 2.0 * acc / wsum;
+        };
+        static const char* names[] { "Tape", "Tube", "Soft Clip", "Tape (Modeled)", "Tube (Modeled)" };
+        double worstDb[5] {}, worstDeg[5] {};
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+            for (double f : { 1000.0, 10000.0, 20000.0 })
+            {
+                auto off = allOffSettings(); off.dither = { 0, false };
+                const auto clean = toneC (chainSine (off, rate, f, -30.0f), f, rate);
+                for (int type = 0; type < 5; ++type)
+                {
+                    auto s = allOffSettings(); s.dither = { 0, false };
+                    s.sat = { true, type, 6.0f, 50.0f };
+                    const auto half = toneC (chainSine (s, rate, f, -30.0f), f, rate) / clean;
+                    worstDb[type] = std::max (worstDb[type], std::abs (20.0 * std::log10 (std::abs (half))));
+                    if (rate == 48000.0)
+                    {
+                        s.sat.mix = 100.0f;
+                        const auto wet = toneC (chainSine (s, rate, f, -30.0f), f, rate) / clean;
+                        worstDeg[type] = std::max (worstDeg[type], std::abs (std::arg (wet) * 180.0 / juce::MathConstants<double>::pi));
+                    }
+                }
+            }
+        for (int type = 0; type < 5; ++type)
+            check (worstDb[type] < 0.05 && worstDeg[type] < 1.0, juce::String ("saturation Mix lines up, ") + names[type] + ": Mix 50 % within "
+                   + juce::String (worstDb[type], 3) + " dB of the clean path at 1 / 10 / 20 kHz (44.1 / 48 / 96 kHz), wet phase within "
+                   + juce::String (worstDeg[type], 2) + " deg (48 kHz)");
+    }
+
     // --- Transparent limiter: holds the ceiling, less distortion than Classic at the same settings ---
     {
         MasterChain c; c.prepare (fs);
@@ -1277,6 +1320,172 @@ static void tapeCpuProbe()
 }
 
 // --rate: gain at low frequencies at 48 vs 96 kHz, Loud & Punchy with each 1.7 mode alone (THE_LAB's sample-rate check).
+// --diag-followups: the four items from the Dec 5 2026 THE_LAB round on 1.8.5 (test-only).
+namespace followups
+{
+static std::complex<double> toneC (const std::vector<float>& x, double f, double fs)
+{
+    std::complex<double> acc; double wsum = 0; const int n = (int) x.size();
+    for (int i = 0; i < n; ++i)
+    {
+        const double w = 0.5 - 0.5 * std::cos (2.0 * juce::MathConstants<double>::pi * i / n);
+        acc += x[(size_t) i] * w * std::polar (1.0, -2.0 * juce::MathConstants<double>::pi * f * i / fs); wsum += w;
+    }
+    return 2.0 * acc / wsum;
+}
+
+// Periodic pink noise, 20 Hz - 20 kHz, built from FFT bins that sit on the same frequencies at every
+// rate (bin spacing 48000 / 2^18 = 96000 / 2^19), with the same random amplitude and phase per bin:
+// the same continuous-time signal sampled at 48 and 96 kHz.
+static std::vector<float> periodicNoise (double fs, int order, float rmsDb)
+{
+    const int N = 1 << order;
+    std::vector<float> d ((size_t) 2 * N, 0.0f);
+    for (int k = 1; k <= N / 2; ++k)
+    {
+        const double f = k * fs / N;
+        if (f < 20.0 || f > 20000.0) continue;
+        juce::Random r ((juce::int64) k * 7919 + 17);
+        const double a = std::sqrt (-2.0 * std::log (std::max (1e-12, (double) r.nextFloat()))) / std::sqrt (f);
+        const double ph = 2.0 * juce::MathConstants<double>::pi * r.nextDouble();
+        d[(size_t) 2 * k] = (float) (a * std::cos (ph)); d[(size_t) 2 * k + 1] = (float) (a * std::sin (ph));
+    }
+    juce::dsp::FFT (order).performRealOnlyInverseTransform (d.data());
+    std::vector<float> x (d.begin(), d.begin() + N);
+    double e = 0; for (float v : x) e += (double) v * v;
+    const double g = msdsp::dbToGain (rmsDb) / std::sqrt (e / N + 1e-30);
+    for (auto& v : x) v = (float) (v * g);
+    return x;
+}
+
+// Linear response (cross-spectrum / input power) in 1/6-octave bands, 30 Hz - 10 kHz.
+static std::vector<double> noiseResponse (const ChainSettings& s, double fs, int order, float rmsDb)
+{
+    const int N = 1 << order;
+    const auto x = periodicNoise (fs, order, rmsDb);
+    MasterChain c; c.prepare (fs); c.configure (s);
+    const int lat = c.getLatency(), total = lat + 2 * N;
+    juce::AudioBuffer<float> b (2, total);
+    for (int i = 0; i < total; ++i) { const float v = x[(size_t) (i % N)]; b.setSample (0, i, v); b.setSample (1, i, v); }
+    processInBlocks (c, b, s, 512);
+    std::vector<float> X ((size_t) 2 * N, 0.0f), Y ((size_t) 2 * N, 0.0f);
+    for (int i = 0; i < N; ++i) { X[(size_t) i] = x[(size_t) i]; Y[(size_t) i] = b.getSample (0, lat + N + i); }
+    juce::dsp::FFT fft (order);
+    fft.performRealOnlyForwardTransform (X.data()); fft.performRealOnlyForwardTransform (Y.data());
+    std::vector<double> out;
+    for (double fc = 30.0; fc <= 10000.0; fc *= std::pow (2.0, 1.0 / 6.0))
+    {
+        const int k0 = (int) std::ceil (fc * std::pow (2.0, -1.0 / 12.0) * N / fs), k1 = (int) std::floor (fc * std::pow (2.0, 1.0 / 12.0) * N / fs);
+        std::complex<double> cross; double px = 0;
+        for (int k = k0; k <= k1; ++k)
+        {
+            const std::complex<double> xk (X[(size_t) 2 * k], X[(size_t) 2 * k + 1]), yk (Y[(size_t) 2 * k], Y[(size_t) 2 * k + 1]);
+            cross += yk * std::conj (xk); px += std::norm (xk);
+        }
+        out.push_back (20.0 * std::log10 (std::abs (cross) / (px + 1e-30) + 1e-30));
+    }
+    return out;
+}
+
+static double spurDb (const ChainSettings& s, int k0, double& atHz)
+{
+    const double fs = 48000.0; constexpr int N = 65536;
+    const auto y = chainSine (s, fs, k0 * fs / N, -6.0f, N);
+    juce::dsp::FFT fft (16);
+    std::vector<float> w ((size_t) 2 * N, 0.0f);
+    for (int i = 0; i < N; ++i)
+    {
+        const double t = 2.0 * juce::MathConstants<double>::pi * i / N;
+        w[(size_t) i] = y[(size_t) i] * (float) (0.35875 - 0.48829 * std::cos (t) + 0.14128 * std::cos (2 * t) - 0.01168 * std::cos (3 * t));
+    }
+    fft.performFrequencyOnlyForwardTransform (w.data());
+    double worst = 0; int worstK = 0;
+    for (int k = 30; k < N / 2; ++k)
+    {
+        bool skip = std::abs (k - k0) <= 300;
+        for (int h = 2; h * k0 < N / 2 + 6; ++h) skip |= std::abs (k - h * k0) <= 6;
+        if (! skip && w[(size_t) k] > worst) { worst = w[(size_t) k]; worstK = k; }
+    }
+    atHz = worstK * fs / N;
+    return 20.0 * std::log10 (worst / w[(size_t) k0] + 1e-30);
+}
+
+static void run()
+{
+    static const char* satNames[] { "Tape", "Tube", "Soft Clip", "Tape (Modeled)", "Tube (Modeled)" };
+    auto satOnly = [] (int type, float drive, float mix) { auto s = allOffSettings(); s.dither = { 0, false }; s.sat = { true, type, drive, mix }; return s; };
+
+    std::cout << "\n== 1. Limiter: noise response, 96 kHz minus 48 kHz (same continuous signal) ==" << std::endl;
+    struct LV { const char* name; float gain; bool tp; int style; float rel; float rms; bool on; };
+    for (const LV& v : { LV { "limiter off (sanity)", 12, true, 0, 100, -24, false },
+                         LV { "Classic +12, TP on, rel 100", 12, true, 0, 100, -24, true },
+                         LV { "Classic +12, TP off", 12, false, 0, 100, -24, true },
+                         LV { "Transparent +12, TP on", 12, true, 1, 100, -24, true },
+                         LV { "Classic +12, release 1000", 12, true, 0, 1000, -24, true },
+                         LV { "Classic +6, TP on", 6, true, 0, 100, -24, true },
+                         LV { "Classic +12, noise -18 dBFS", 12, true, 0, 100, -18, true },
+                         LV { "Classic +12, noise -30 dBFS", 12, true, 0, 100, -30, true } })
+    {
+        auto s = allOffSettings(); s.dither = { 0, false };
+        s.lim = { v.on, v.gain, -1.0f, v.rel, v.tp, v.style };
+        const auto a = noiseResponse (s, 48000.0, 18, v.rms), b = noiseResponse (s, 96000.0, 19, v.rms);
+        double worst = 0, worstF = 0, f = 30.0, lowAvg = 0; int nLow = 0;
+        for (size_t i = 0; i < a.size(); ++i, f *= std::pow (2.0, 1.0 / 6.0))
+        {
+            if (std::abs (b[i] - a[i]) > std::abs (worst)) { worst = b[i] - a[i]; worstF = f; }
+            if (f < 200.0) { lowAvg += b[i] - a[i]; ++nLow; }
+        }
+        std::cout << "  " << juce::String (v.name).paddedRight (' ', 30) << " gain@1k 48k " << juce::String (a[(size_t) 21], 2)
+                  << " dB | worst 96-48 " << juce::String (worst, 2) << " dB at " << juce::String ((int) worstF) << " Hz | mean below 200 Hz "
+                  << juce::String (lowAvg / std::max (1, nLow), 2) << " dB" << std::endl;
+    }
+
+    std::cout << "\n== 2. Wet-path timing vs the clean path (sine -30 dBFS, drive 6) ==" << std::endl;
+    for (int type = 0; type < 5; ++type)
+        for (float mix : { 100.0f, 50.0f })
+        {
+            juce::String line = juce::String (satNames[type]) + ", mix " + juce::String ((int) mix) + " %";
+            line = line.paddedRight (' ', 26);
+            for (double f : { 1000.0, 10000.0, 20000.0 })
+            {
+                auto off = allOffSettings(); off.dither = { 0, false };
+                const auto r = followups::toneC (chainSine (satOnly (type, 6.0f, mix), 48000.0, f, -30.0f), f, 48000.0)
+                             / followups::toneC (chainSine (off, 48000.0, f, -30.0f), f, 48000.0);
+                const double deg = std::arg (r) * 180.0 / juce::MathConstants<double>::pi;
+                line << "  " << juce::String ((int) (f / 1000)) << "k: " << juce::String (20.0 * std::log10 (std::abs (r)), 2) << " dB "
+                     << juce::String (deg, 1) << " deg (" << juce::String (-deg / 360.0 / f * 48000.0, 3) << " smp)";
+            }
+            std::cout << "  " << line << std::endl;
+        }
+
+    std::cout << "\n== 3. High-note spurs (-6 dBFS, 6.3 / 10 kHz) ==" << std::endl;
+    for (int type : { 3, 4, 0, 1, 2 })
+        for (auto [drive, mix] : { std::pair<float, float> { 5.0f, 60.0f }, { 5.0f, 100.0f }, { 6.0f, 100.0f } })
+        {
+            juce::String line = (juce::String (satNames[type]) + ", drive " + juce::String ((int) drive) + ", mix " + juce::String ((int) mix)).paddedRight (' ', 34);
+            for (int k0 : { 8601, 13653 })
+            {
+                double hz = 0; const double db = spurDb (satOnly (type, drive, mix), k0, hz);
+                line << "  " << juce::String (k0 * 48000.0 / 65536 / 1000.0, 1) << " kHz: " << juce::String (db, 1) << " dB at " << juce::String (hz / 1000.0, 2) << " kHz";
+            }
+            std::cout << "  " << line << std::endl;
+        }
+
+    std::cout << "\n== 4. Low end, steady tones at -12 dBFS (gain re input), drive 6, mix 100 ==" << std::endl;
+    for (int type = -1; type < 5; ++type)
+    {
+        auto s = type < 0 ? allOffSettings() : satOnly (type, 6.0f, 100.0f); s.dither = { 0, false };
+        juce::String line = juce::String (type < 0 ? "clean path" : satNames[type]).paddedRight (' ', 16);
+        for (double f : { 20.0, 32.0, 50.0, 100.0, 1000.0 })
+        {
+            const auto y = chainSine (s, 48000.0, f, -12.0f, 1 << 17);
+            line << "  " << juce::String ((int) f) << " Hz " << juce::String (toneDb (y.data(), (int) y.size(), f, 48000.0) + 12.0, 2);
+        }
+        std::cout << "  " << line << std::endl;
+    }
+}
+} // namespace followups
+
 static void rateProbe()
 {
     MasteringAudioProcessor p;
@@ -1904,6 +2113,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--spur") { spurProbe(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--diag-mbtone") { diagMbTone(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--rate") { rateProbe(); return 0; }
+    if (argc > 1 && juce::String (argv[1]) == "--diag-followups") { followups::run(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--tapecpu") { tapeCpuProbe(); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--clicks") { auto c = clickScan (argc > 2); std::cout << c.size() << " clicking change(s)" << std::endl; return 0; }
 

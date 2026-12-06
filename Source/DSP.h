@@ -660,8 +660,10 @@ private:
     }
 
 public:
-    // Measured (1.7.4): Heun with steps of 0.03 in q, at most 4 per sample, keeps every high-note spur at
-    // -122 dB; on music it costs ~1.8 us/sample and the worst case (full-scale bright noise) is bounded.
+    // Measured (1.7.4): Heun with steps of 0.03 in q, at most 4 per sample, keeps every high-note spur
+    // below -110 dB (1.8.6 re-measure, THE_LAB's 10 kHz note at -6 dBFS, drive 5: -116 dB at mix 60,
+    // -111 dB at mix 100); on music it costs ~1.8 us/sample and the worst case (full-scale bright noise)
+    // is bounded.
     // A 4th-order solver (1.7.2/1.7.3) was no cleaner and cost ~70 % more on normal material.
     static inline int MaxSubsteps = 4;
     static inline double SubstepQ = 0.03;
@@ -731,7 +733,18 @@ public:
                                       inner ? 0.02f : 0.12f, inner ? -110.0f : -75.0f + 10.0f * (float) n);
         }
         os->initProcessing ((size_t) maxBlock);
-        latency = (int) std::lround (os->getLatencyInSamples());
+        // The filter stages delay the wet path by a fraction of a host sample (x.25). Up to 1.8.5 that
+        // was rounded, so the wet path ran a quarter sample behind the dry path (Mix 50 %: -0.5 dB at
+        // 20 kHz) and the reported latency was a quarter sample short. A quarter host sample is a whole
+        // number of oversampled samples, so an exact delay at the oversampled rate pads the wet path to
+        // the next whole host sample (JUCE's own option uses an all-pass that drifts near 20 kHz).
+        {
+            const double lat = os->getLatencyInSamples(), factor = (double) (1 << OsStages);
+            padLen = (int) std::lround ((std::ceil (lat - 1.0e-6) - lat) * factor);
+            latency = (int) std::lround (lat + padLen / factor);
+            padLine.assign (2, std::vector<float> ((size_t) std::max (1, padLen), 0.0f));
+            padIdx = 0;
+        }
         dry.setSize (2, maxBlock);
         delay.assign (2, std::vector<float> ((size_t) latency + 1, 0.0f));
         dcR = (float) (1.0 - 2.0 * juce::MathConstants<double>::pi * 3.0 / fs);
@@ -747,6 +760,8 @@ public:
     {
         if (os) os->reset();
         for (auto& d : delay) std::fill (d.begin(), d.end(), 0.0f);
+        for (auto& d : padLine) std::fill (d.begin(), d.end(), 0.0f);
+        padIdx = 0;
         dIdx = 0; dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
         tape.reset(); tube.reset();
     }
@@ -801,6 +816,8 @@ public:
             // Waking up: restart the oversampling filters and let them settle silently (mix held at
             // zero) for 10 ms before the wet signal fades in.
             os->reset(); dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
+            for (auto& d : padLine) std::fill (d.begin(), d.end(), 0.0f);
+            padIdx = 0;
             tape.reset(); tube.reset();
             resting = false; warmLeft = (int) (0.01 * fs);
         }
@@ -812,6 +829,18 @@ public:
         const int un = (int) up.getNumSamples();
         auto* xl = up.getChannelPointer (0);
         auto* xr = up.getChannelPointer (1);
+        if (padLen > 0)   // pad the wet path to a whole host sample (see prepare)
+        {
+            auto* pl = padLine[0].data();
+            auto* pr = padLine[1].data();
+            for (int i = 0; i < un; ++i)
+            {
+                const float l = pl[padIdx], r = pr[padIdx];
+                pl[padIdx] = xl[i]; pr[padIdx] = xr[i];
+                xl[i] = l; xr[i] = r;
+                if (++padIdx == padLen) padIdx = 0;
+            }
+        }
         for (int i = 0; i < un; ++i)
         {
             const float d = driveUp.next (driveT);
@@ -891,6 +920,8 @@ private:
     juce::AudioBuffer<float> dry;
     std::vector<std::vector<float>> delay;
     int dIdx = 0, latency = 0;
+    std::vector<std::vector<float>> padLine;   // whole-sample pad of the wet path, at the oversampled rate
+    int padLen = 0, padIdx = 0;
     float dcR = 0.9995f, dcX[2] {}, dcY[2] {};
     Smooth mix, driveUp;
     int curType = 0, prevType = 0, idleSamples = 0, warmLeft = 0;

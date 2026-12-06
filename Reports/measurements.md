@@ -35,16 +35,16 @@ Each tone is pushed through the module; the table shows the worst result over th
 | Configuration | Total aliasing + noise | Largest alias (anywhere) | Largest alias below 15 kHz |
 |---|---|---|---|
 | Clean path (all modules off) | -136.2 dB | -146.4 dB at 7.00 kHz (5.0 kHz tone) | -146.4 dB at 7.00 kHz (5.0 kHz tone) |
-| Saturation Tape, drive 6 dB | -20.3 dB | -20.7 dB at 24.00 kHz (8.0 kHz tone) | -103.8 dB at 11.00 kHz (17.0 kHz tone) |
-| Saturation Tape, drive 18 dB | -13.9 dB | -14.2 dB at 24.00 kHz (8.0 kHz tone) | -47.3 dB at 14.99 kHz (19.0 kHz tone) |
-| Saturation Tube, drive 6 dB | -20.9 dB | -21.3 dB at 24.00 kHz (8.0 kHz tone) | -105.1 dB at 11.00 kHz (17.0 kHz tone) |
-| Saturation Tube, drive 18 dB | -13.9 dB | -14.3 dB at 24.00 kHz (8.0 kHz tone) | -49.3 dB at 4.00 kHz (19.0 kHz tone) |
-| Saturation Soft Clip, drive 6 dB | -19.5 dB | -19.9 dB at 24.00 kHz (8.0 kHz tone) | -83.5 dB at 7.01 kHz (17.0 kHz tone) |
-| Saturation Soft Clip, drive 18 dB | -13.6 dB | -14.0 dB at 24.00 kHz (8.0 kHz tone) | -50.2 dB at 5.99 kHz (14.0 kHz tone) |
-| Saturation Tape (Modeled), drive 6 dB | -26.4 dB | -27.0 dB at 24.00 kHz (8.0 kHz tone) | -88.9 dB at 14.99 kHz (19.0 kHz tone) |
-| Saturation Tape (Modeled), drive 18 dB | -18.4 dB | -18.9 dB at 24.00 kHz (8.0 kHz tone) | -59.4 dB at 14.99 kHz (19.0 kHz tone) |
-| Saturation Tube (Modeled), drive 6 dB | -27.0 dB | -27.3 dB at 24.00 kHz (8.0 kHz tone) | -83.8 dB at 0.01 kHz (8.0 kHz tone) |
-| Saturation Tube (Modeled), drive 18 dB | -14.4 dB | -14.7 dB at 24.00 kHz (8.0 kHz tone) | -48.7 dB at 4.00 kHz (19.0 kHz tone) |
+| Saturation Tape, drive 6 dB | -23.9 dB | -23.8 dB at 24.00 kHz (8.0 kHz tone) | -102.5 dB at 11.00 kHz (17.0 kHz tone) |
+| Saturation Tape, drive 18 dB | -17.4 dB | -17.4 dB at 24.00 kHz (8.0 kHz tone) | -47.3 dB at 14.99 kHz (19.0 kHz tone) |
+| Saturation Tube, drive 6 dB | -24.5 dB | -24.4 dB at 24.00 kHz (8.0 kHz tone) | -103.9 dB at 11.00 kHz (17.0 kHz tone) |
+| Saturation Tube, drive 18 dB | -17.5 dB | -17.4 dB at 24.00 kHz (8.0 kHz tone) | -49.3 dB at 4.00 kHz (19.0 kHz tone) |
+| Saturation Soft Clip, drive 6 dB | -23.1 dB | -23.0 dB at 24.00 kHz (8.0 kHz tone) | -83.5 dB at 7.01 kHz (17.0 kHz tone) |
+| Saturation Soft Clip, drive 18 dB | -17.2 dB | -17.1 dB at 24.00 kHz (8.0 kHz tone) | -50.2 dB at 5.99 kHz (14.0 kHz tone) |
+| Saturation Tape (Modeled), drive 6 dB | -29.3 dB | -28.8 dB at 24.00 kHz (8.0 kHz tone) | -88.9 dB at 14.99 kHz (19.0 kHz tone) |
+| Saturation Tape (Modeled), drive 18 dB | -20.8 dB | -20.3 dB at 24.00 kHz (8.0 kHz tone) | -59.4 dB at 14.99 kHz (19.0 kHz tone) |
+| Saturation Tube (Modeled), drive 6 dB | -30.6 dB | -30.5 dB at 24.00 kHz (8.0 kHz tone) | -83.9 dB at 0.01 kHz (8.0 kHz tone) |
+| Saturation Tube (Modeled), drive 18 dB | -18.0 dB | -17.9 dB at 24.00 kHz (8.0 kHz tone) | -48.7 dB at 4.00 kHz (19.0 kHz tone) |
 | Glue comp, fast (1 ms / 50 ms, 4:1) | -80.2 dB | -83.2 dB at 2.01 kHz (2.0 kHz tone) | -83.2 dB at 2.01 kHz (2.0 kHz tone) |
 | Glue comp, typical (10 ms / 200 ms, 2:1) | -89.1 dB | -92.0 dB at 2.01 kHz (2.0 kHz tone) | -92.0 dB at 2.01 kHz (2.0 kHz tone) |
 | Multiband, fast (all bands 4:1) | -90.0 dB | -93.1 dB at 2.01 kHz (2.0 kHz tone) | -93.1 dB at 2.01 kHz (2.0 kHz tone) |
@@ -54,7 +54,7 @@ Each tone is pushed through the module; the table shows the worst result over th
 | Limiter Transparent +12 dB, -1 dBTP, fast release | -72.4 dB | -75.9 dB at 7.99 kHz (8.0 kHz tone) | -75.9 dB at 7.99 kHz (8.0 kHz tone) |
 | Limiter Transparent +18 dB, -1 dBTP, very fast release | -68.5 dB | -71.9 dB at 7.99 kHz (8.0 kHz tone) | -71.9 dB at 7.99 kHz (8.0 kHz tone) |
 | Multiband linear phase, fast (all bands 4:1) | -90.0 dB | -93.0 dB at 2.01 kHz (2.0 kHz tone) | -93.0 dB at 2.01 kHz (2.0 kHz tone) |
-| Full chain: Loud & Punchy preset | -43.6 dB | -44.3 dB at 24.00 kHz (8.0 kHz tone) | -99.6 dB at 2.01 kHz (2.0 kHz tone) |
+| Full chain: Loud & Punchy preset | -42.7 dB | -42.9 dB at 24.00 kHz (8.0 kHz tone) | -99.6 dB at 2.01 kHz (2.0 kHz tone) |
 
 ## True-peak output (limiter ceiling -1.0 dBTP)
 
@@ -73,21 +73,21 @@ Measured independently of the limiter's own detector. *Exact* is near-ideal band
 
 | Sample rate | Reported to host | Measured: impulse, all off | Measured: impulse, saturation wet path | Cross-correlation peak, Loud & Punchy |
 |---|---|---|---|---|
-| 44100 Hz | 354 samples (8.03 ms) | 354 | 354 | 354 |
-| 48000 Hz | 362 samples (7.54 ms) | 362 | 362 | 362 |
-| 96000 Hz | 458 samples (4.77 ms) | 458 | 458 | 458 |
+| 44100 Hz | 355 samples (8.05 ms) | 355 | 355 | 355 |
+| 48000 Hz | 363 samples (7.56 ms) | 363 | 363 | 363 |
+| 96000 Hz | 459 samples (4.78 ms) | 459 | 459 | 459 |
 
 ## CPU cost (single core, 256-sample blocks)
 
 | Module | 48 kHz | 96 kHz |
 |---|---|---|
-| EQ (all bands active) | 0.31 % | 0.74 % |
-| Multiband compressor | 0.33 % | 0.65 % |
-| Glue compressor | 0.11 % | 0.23 % |
-| Saturation (8x oversampled, while on) | 3.36 % | 7.12 % |
-| Stereo imager | 0.23 % | 0.47 % |
-| Limiter (true peak) | 0.92 % | 1.85 % |
-| Loudness meters (in, and out with true peak) | 0.60 % | 1.09 % |
-| Whole plugin (processBlock, Loud & Punchy) | 6.26 % | 11.77 % |
+| EQ (all bands active) | 0.30 % | 0.60 % |
+| Multiband compressor | 0.32 % | 0.55 % |
+| Glue compressor | 0.11 % | 0.21 % |
+| Saturation (8x oversampled, while on) | 3.26 % | 6.54 % |
+| Stereo imager | 0.21 % | 0.42 % |
+| Limiter (true peak) | 0.82 % | 1.64 % |
+| Loudness meters (in, and out with true peak) | 0.50 % | 1.00 % |
+| Whole plugin (processBlock, Loud & Punchy) | 5.55 % | 11.01 % |
 
 The limiter row includes the second true-peak stage. Switched-off modules keep running in the background (so switching them on never clicks), except saturation, which rests after half a second off. The whole-plugin figure uses Loud & Punchy, which has saturation on.
